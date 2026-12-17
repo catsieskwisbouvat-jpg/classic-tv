@@ -1,10 +1,20 @@
+
 import cv2
 import numpy as np
 import random
 import os
 import yt_dlp
+import time
 
-# CHANNELS: YouTube URL of een pad naar een lokaal MP4-bestand op je pc
+
+# ==========================================
+# CLASSIC CRT TV EMULATOR
+# ==========================================
+
+WIDTH = 640
+HEIGHT = 480
+WINDOW_NAME = "Classic CRT TV"
+
 CHANNELS = {
     "1": {
         "name": "MTV / TMF (Retro Music)",
@@ -24,169 +34,512 @@ CHANNELS = {
     }
 }
 
+
+# ==========================================
+# YOUTUBE VIDEO STREAM
+# ==========================================
+
 def get_video_stream(source):
-    """Haalt direct de geschikte videostream op via yt-dlp of opent een lokaal bestand."""
+
     if not source:
         return None
 
-    if os.path.exists(source):
-        return source
+    if os.path.isfile(source):
+        return {
+            "url": source,
+            "headers": {}
+        }
 
     ydl_opts = {
-        'format': 'b*/bestvideo[ext=mp4]/best',
-        'quiet': True,
-        'no_warnings': True,
-        'noplaylist': True
+        "format": "best[ext=mp4]/best",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 20,
+        "retries": 3,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android"]
+            }
+        }
     }
-    
+
     try:
+
+        print("[TV] Connecting to YouTube...")
+
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(source, download=False)
-            return info.get('url')
-    except Exception as e:
-        print(f"\n[!] Stream loading error: {e}\nFalling back to TV testcard...")
+
+            info = ydl.extract_info(
+                source,
+                download=False
+            )
+
+            url = info.get("url")
+
+            if not url:
+                return None
+
+            headers = info.get("http_headers", {})
+
+            print("[TV] Stream found!")
+
+            return {
+                "url": url,
+                "headers": headers
+            }
+
+    except Exception as error:
+
+        print(f"[TV] YouTube error: {error}")
+
         return None
 
-def generate_testcard(width=640, height=480, channel_name="TEST CHANNEL"):
-    """Genereert een klassiek EBU testbeeld."""
-    img = np.zeros((height, width, 3), dtype=np.uint8)
-    colors = [
-        (255, 255, 255), (0, 255, 255), (255, 255, 0), (0, 255, 0),
-        (255, 0, 255), (0, 0, 255), (255, 0, 0), (0, 0, 0)
-    ]
-    col_width = width // len(colors)
-    for i, color in enumerate(colors):
-        img[0:int(height * 0.75), i * col_width:(i + 1) * col_width] = color
 
-    cv2.rectangle(img, (0, int(height * 0.75)), (width, height), (30, 30, 30), -1)
-    cv2.putText(img, f"NO SIGNAL - {channel_name}", (30, height - 40),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+# ==========================================
+# OPEN VIDEO
+# ==========================================
+
+def open_channel(channel_key):
+
+    source = CHANNELS[channel_key]["source"]
+
+    if not source:
+        return None
+
+    stream = get_video_stream(source)
+
+    if not stream:
+        return None
+
+    url = stream["url"]
+    headers = stream["headers"]
+
+    cap = cv2.VideoCapture()
+
+    if headers:
+
+        header_string = "".join(
+            f"{key}: {value}\r\n"
+            for key, value in headers.items()
+        )
+
+        params = [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,
+            20000,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC,
+            15000,
+            cv2.CAP_PROP_FORMAT,
+            -1
+        ]
+
+        # FFmpeg HTTP headers
+        cap.open(
+            url,
+            cv2.CAP_FFMPEG,
+            [
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 20000,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 15000
+            ]
+        )
+
+    else:
+
+        cap.open(
+            url,
+            cv2.CAP_FFMPEG
+        )
+
+    if not cap.isOpened():
+
+        print("[TV] FFmpeg could not open stream.")
+
+        cap.release()
+
+        return None
+
+    print("[TV] Video successfully opened!")
+
+    return cap
+
+
+# ==========================================
+# TESTCARD
+# ==========================================
+
+def generate_testcard(
+    width=WIDTH,
+    height=HEIGHT,
+    channel_name="TEST CHANNEL"
+):
+
+    img = np.zeros(
+        (height, width, 3),
+        dtype=np.uint8
+    )
+
+    colors = [
+        (255, 255, 255),
+        (0, 255, 255),
+        (255, 255, 0),
+        (0, 255, 0),
+        (255, 0, 255),
+        (0, 0, 255),
+        (255, 0, 0),
+        (0, 0, 0)
+    ]
+
+    col_width = width // len(colors)
+
+    for i, color in enumerate(colors):
+
+        img[
+            0:int(height * 0.75),
+            i * col_width:(i + 1) * col_width
+        ] = color
+
+    cv2.rectangle(
+        img,
+        (0, int(height * 0.75)),
+        (width, height),
+        (30, 30, 30),
+        -1
+    )
+
+    cv2.putText(
+        img,
+        f"NO SIGNAL - {channel_name}",
+        (30, height - 40),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA
+    )
+
     return img
 
+
+# ==========================================
+# STATIC NOISE
+# ==========================================
+
+def generate_static():
+
+    return np.random.randint(
+        0,
+        256,
+        (HEIGHT, WIDTH, 3),
+        dtype=np.uint8
+    )
+
+
+# ==========================================
+# CRT EFFECTS
+# ==========================================
+
 def apply_crt_effects(frame):
-    """Past CRT TV effecten toe: scanlines, ruis, kleurverstoring en VHS glitch."""
-    h, w, _ = frame.shape
 
-    # 1. Lage resolutie (downscale & upscale)
-    low_res = cv2.resize(frame, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
-    frame = cv2.resize(low_res, (w, h), interpolation=cv2.INTER_NEAREST)
+    h, w = frame.shape[:2]
 
-    # 2. Chromatic Aberration (Rood/Blauw randje)
+    if h < 2 or w < 2:
+        return frame
+
+    # Low resolution
+
+    low_res = cv2.resize(
+        frame,
+        (max(1, w // 2), max(1, h // 2)),
+        interpolation=cv2.INTER_NEAREST
+    )
+
+    frame = cv2.resize(
+        low_res,
+        (w, h),
+        interpolation=cv2.INTER_NEAREST
+    )
+
+    # Chromatic aberration
+
     b, g, r = cv2.split(frame)
+
     r = np.roll(r, 2, axis=1)
     b = np.roll(b, -2, axis=1)
+
     frame = cv2.merge([b, g, r])
 
-    # 3. Analoge sneeuw/ruis
-    noise = np.random.randint(0, 35, (h, w, 3), dtype=np.uint8)
+    # Analog noise
+
+    noise = np.random.randint(
+        0,
+        25,
+        (h, w, 3),
+        dtype=np.uint8
+    )
+
     frame = cv2.add(frame, noise)
 
-    # 4. CRT Scanlines
-    scanlines = np.ones((h, w, 3), dtype=np.float32)
-    scanlines[::2, :, :] = 0.75
-    frame = (frame * scanlines).astype(np.uint8)
+    # Scanlines
 
-    # 5. VHS-storing/streep
+    frame[::2] = (
+        frame[::2].astype(np.float32) * 0.75
+    ).astype(np.uint8)
+
+    # VHS distortion
+
     if random.random() < 0.10:
-        y_stripe = random.randint(0, h - 15)
-        stripe_height = random.randint(2, 8)
-        frame[y_stripe:y_stripe + stripe_height, :] = np.roll(
-            frame[y_stripe:y_stripe + stripe_height, :], random.randint(-15, 15), axis=1
+
+        y = random.randint(0, h - 1)
+
+        stripe_height = random.randint(
+            2,
+            min(8, h - y)
         )
-        frame[y_stripe:y_stripe + stripe_height, :] += random.randint(30, 80)
+
+        stripe = frame[
+            y:y + stripe_height
+        ].copy()
+
+        stripe = np.roll(
+            stripe,
+            random.randint(-15, 15),
+            axis=1
+        )
+
+        stripe = cv2.add(
+            stripe,
+            np.full_like(
+                stripe,
+                random.randint(30, 80)
+            )
+        )
+
+        frame[
+            y:y + stripe_height
+        ] = stripe
 
     return frame
 
-def show_loading_screen(window_name, channel_name):
-    """Toont een retro sneeuw/laadscherm terwijl de stream wordt opgehaald."""
+
+# ==========================================
+# WINDOW CHECK
+# ==========================================
+
+def is_window_open():
+
+    try:
+
+        return (
+            cv2.getWindowProperty(
+                WINDOW_NAME,
+                cv2.WND_PROP_VISIBLE
+            ) >= 1
+        )
+
+    except cv2.error:
+
+        return False
+
+
+# ==========================================
+# LOADING SCREEN
+# ==========================================
+
+def show_loading_screen(channel_name):
+
     for _ in range(12):
-        loading_frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
-        cv2.putText(loading_frame, f"TUNING SIGNAL: {channel_name}...", (80, 240),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2, cv2.LINE_AA)
-        cv2.imshow(window_name, loading_frame)
-        cv2.waitKey(30)
+
+        if not is_window_open():
+            return False
+
+        frame = generate_static()
+
+        cv2.putText(
+            frame,
+            f"TUNING SIGNAL: {channel_name}",
+            (55, 240),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (0, 255, 0),
+            2,
+            cv2.LINE_AA
+        )
+
+        cv2.imshow(WINDOW_NAME, frame)
+
+        if cv2.waitKey(30) & 0xFF == ord("q"):
+            return False
+
+    return True
+
+
+# ==========================================
+# MAIN TV
+# ==========================================
 
 def main():
-    window_name = "Classic CRT TV"
-    
+
     print("=" * 60)
-    print("        CLASSIC 90s & 2000s TV EMULATOR        ")
+    print("       CLASSIC 90s & 2000s TV EMULATOR")
     print("=" * 60)
-    print("Select a channel using keys 0 to 3:")
+
+    print("\nAvailable channels:\n")
+
     for key, info in CHANNELS.items():
         print(f" [{key}] - {info['name']}")
-    print("\nPress 'q' or click the [X] button to turn off the TV.\n")
+
+    print("\nPress 0-3 to change channel.")
+    print("Press Q to turn off the TV.\n")
 
     current_key = "1"
-    
-    # Maak het venster aan
-    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
-    cv2.resizeWindow(window_name, 800, 600)
 
-    # Toon direct laadscherm
-    show_loading_screen(window_name, CHANNELS[current_key]['name'])
-
-    stream_url = get_video_stream(CHANNELS[current_key]['source'])
-    cap = cv2.VideoCapture(stream_url) if stream_url else None
-
+    cap = None
     zapping_effect = 0
 
-    while True:
-        # --- FIX VOOR DE 'X' IN DE HOEK ---
-        # Controleer of het venster nog openstaat. Als de gebruiker op [X] klikt, stopt de lus.
-        if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
-            print("TV turned off via window close [X].")
-            break
+    cv2.namedWindow(
+        WINDOW_NAME,
+        cv2.WINDOW_NORMAL
+    )
 
-        frame = None
-        
-        if cap and cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                ret, frame = cap.read()
+    cv2.resizeWindow(
+        WINDOW_NAME,
+        800,
+        600
+    )
 
-        if frame is None:
-            if current_key == "0":
-                frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
+    if not show_loading_screen(
+        CHANNELS[current_key]["name"]
+    ):
+        cv2.destroyAllWindows()
+        return
+
+    cap = open_channel(current_key)
+
+    try:
+
+        while True:
+
+            if not is_window_open():
+                print("[TV] Window closed.")
+                break
+
+            frame = None
+
+            # Read video
+
+            if cap is not None and cap.isOpened():
+
+                ret, video_frame = cap.read()
+
+                if ret and video_frame is not None:
+
+                    frame = video_frame
+
+                else:
+
+                    print("[TV] Video ended.")
+
+                    cap.release()
+                    cap = None
+
+            # Fallback
+
+            if frame is None:
+
+                if current_key == "0":
+
+                    frame = generate_static()
+
+                else:
+
+                    frame = generate_testcard(
+                        channel_name=CHANNELS[current_key]["name"]
+                    )
+
             else:
-                frame = generate_testcard(640, 480, CHANNELS[current_key]['name'])
-        else:
-            frame = cv2.resize(frame, (640, 480))
 
-        if zapping_effect > 0:
-            frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
-            zapping_effect -= 1
-        else:
-            frame = apply_crt_effects(frame)
+                frame = cv2.resize(
+                    frame,
+                    (WIDTH, HEIGHT),
+                    interpolation=cv2.INTER_LINEAR
+                )
 
-            cv2.putText(frame, f"CH {current_key} - {CHANNELS[current_key]['name']}", (20, 40),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2, cv2.LINE_AA)
+            # Zapping
 
-        cv2.imshow(window_name, frame)
+            if zapping_effect > 0:
 
-        key = cv2.waitKey(30) & 0xFF
-        
-        # Sluiten met de 'q'-toets
-        if key == ord('q'):
-            print("Turning off TV...")
-            break
-        # Overschakelen naar ander kanaal
-        elif chr(key) in CHANNELS and chr(key) != current_key:
-            current_key = chr(key)
-            print(f"Switching to channel {current_key}: {CHANNELS[current_key]['name']}...")
-            
-            show_loading_screen(window_name, CHANNELS[current_key]['name'])
-            
-            if cap:
-                cap.release()
-            
-            stream_url = get_video_stream(CHANNELS[current_key]['source'])
-            cap = cv2.VideoCapture(stream_url) if stream_url else None
+                frame = generate_static()
+                zapping_effect -= 1
 
-    if cap:
-        cap.release()
-    cv2.destroyAllWindows()
+            else:
+
+                frame = apply_crt_effects(frame)
+
+                cv2.putText(
+                    frame,
+                    f"CH {current_key} - {CHANNELS[current_key]['name']}",
+                    (20, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 0),
+                    2,
+                    cv2.LINE_AA
+                )
+
+            cv2.imshow(WINDOW_NAME, frame)
+
+            key = cv2.waitKey(30) & 0xFF
+
+            if key == ord("q"):
+                print("[TV] Turning off...")
+                break
+
+            if key != 255:
+
+                key_char = chr(key)
+
+                if (
+                    key_char in CHANNELS
+                    and key_char != current_key
+                ):
+
+                    current_key = key_char
+
+                    print(
+                        f"[TV] Switching to "
+                        f"{CHANNELS[current_key]['name']}..."
+                    )
+
+                    zapping_effect = 5
+
+                    if cap is not None:
+                        cap.release()
+                        cap = None
+
+                    if not show_loading_screen(
+                        CHANNELS[current_key]["name"]
+                    ):
+                        break
+
+                    cap = open_channel(current_key)
+
+    except KeyboardInterrupt:
+
+        print("\n[TV] Interrupted.")
+
+    finally:
+
+        if cap is not None:
+            cap.release()
+
+        cv2.destroyAllWindows()
+
+        print("[TV] Shutdown complete.")
+
+
+# ==========================================
+# START
+# ==========================================
 
 if __name__ == "__main__":
     main()
